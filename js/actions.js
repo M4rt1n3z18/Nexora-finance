@@ -165,13 +165,15 @@ function closeLots(port, ticker, picks, { priceEur, priceNative, currency, fxRat
 // Holding's price used to default to euros whatever the ticker: a dollar price
 // copied from a broker was stored as that many euros, putting the cost ~10%
 // too high and the gain that much too low. Flagged only; converted on request.
+// `eurChosen` marks euros picked on purpose in the CSV import: left alone.
+const savedAsEur = t => t.type !== 'Sell' && !t.priceCurrency && !t.eurChosen;
 function purchasesSavedAsEur(port) {
   const dismissed = state.fxCheckDismissed || {};
   return (port.holdings || []).map(h => {
     const ccy = h.priceCurrency;
     if (!ccy || ccy === 'EUR' || ccy === 'GBp' || dismissed[port.id + '|' + h.ticker]) return null;   // pence vs pounds is too ambiguous to guess
     const buys = (port.transactions || []).filter(t => t.ticker === h.ticker && t.type !== 'Sell');
-    const asEur = buys.filter(t => !t.priceCurrency);
+    const asEur = buys.filter(savedAsEur);
     if (buys.length ? !asEur.length : (h.buyCurrency || !h.buyDate)) return null;
     return { h, currency: ccy, buys: asEur };
   }).filter(Boolean);
@@ -185,7 +187,7 @@ function convertPurchasesFrom(port, ticker, currency, rateOn) {
   const h = port.holdings.find(x => x.ticker === ticker);
   if (!h) return false;
   const open = positionLots(port, h);
-  const buys = (port.transactions || []).filter(t => t.ticker === ticker && t.type !== 'Sell' && !t.priceCurrency);
+  const buys = (port.transactions || []).filter(t => t.ticker === ticker && savedAsEur(t));
   const earlyDate = h.buyDate || buys.map(t => t.date).sort()[0];
   const needs = buys.map(t => t.date).concat(open.some(l => l.id === null) ? [earlyDate] : []);
   if (!needs.length || needs.some(d => !(rateOn(d) > 0))) return false;

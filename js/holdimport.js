@@ -22,8 +22,9 @@
 //
 // Purchase Price is read in the symbol's own trading currency (USD for AAPL,
 // EUR for VWCE.DE, pence for most .L listings); lots written in euros can be
-// switched with the "Prices are in" selector. A rate is never guessed: a lot
-// with no ECB rate for its date can't be imported.
+// switched with the "Prices are in" selector, or for one stock by picking the
+// currency of any of its lots: the first lot picked sets the stock's others.
+// A rate is never guessed: a lot with no ECB rate for its date can't be imported.
 
 const HI_TEMPLATE = ['Symbol', 'Trade Date', 'Purchase Price', 'Quantity', 'Status'];
 
@@ -189,6 +190,20 @@ function hiAutoCcy(r, port) {
   return hiSuffixCcy(r.sym);
 }
 
+// The first lot of a stock to be given a currency leads: the stock's other lots
+// take it, and follow if it's corrected. A lot given its own currency keeps it;
+// clearing it ("–") puts it back with the rest. `solo` = the lead keeps its
+// currency to itself ("Only this one"), for the odd lot bought differently.
+function hiPickCcy(r, ccy) {
+  r.ccyManual = ccy || null;
+  if (!r.ccyManual) r.leads = r.solo = false;
+  else if (!_hiRows.some(x => x.leads && x.target === r.target)) r.leads = true;
+}
+
+// The lots a lead sets: same holding, no currency of their own. Rows that can't
+// be imported have no target, so they never count.
+const hiFollowers = lead => _hiRows.filter(x => x !== lead && x.target === lead.target && !x.ccyManual);
+
 function hiRateOn(unit, date) {
   const map = _hiFx[unit];
   if (!map) return null;
@@ -204,9 +219,12 @@ function hiRateOn(unit, date) {
 }
 
 function hiRecompute(port) {
+  const leads = new Map(_hiRows.filter(r => r.leads && !r.solo).map(r => [r.target, r]));
   for (const r of _hiRows) {
     if (r.skip || r.err) continue;
-    r.ccy = r.ccyManual || (_hiGlobal !== 'auto' ? _hiGlobal : hiAutoCcy(r, port));
+    const lead = r.ccyManual ? null : leads.get(r.target);
+    r.follows = !!lead;
+    r.ccy = r.ccyManual || lead?.ccyManual || (_hiGlobal !== 'auto' ? _hiGlobal : hiAutoCcy(r, port));
     r.rate = r.priceEur = r.costEur = null;
     r.block = null;
     if (!r.ccy) { r.block = 'Pick the currency'; continue; }
@@ -286,7 +304,7 @@ function hiInitOnce() {
     HI_CCYS.map(c => `<option value="${c}">${c === 'GBp' ? 'GBp (pence)' : c}</option>`).join('');
   g.addEventListener('change', async () => {
     _hiGlobal = g.value;
-    for (const r of _hiRows || []) r.ccyManual = null;
+    for (const r of _hiRows || []) hiPickCcy(r, null);
     await hiRefresh();
   });
   document.getElementById('hi-check-all').addEventListener('change', e => {
@@ -362,11 +380,17 @@ function hiRender() {
     const fmtPx  = r.price != null ? r.price.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '';
     const notes  = [
       r.ambiguous ? 'date read as day/month' : '',
-      r.sym.endsWith('.L') && !r.ccyManual && _hiGlobal === 'auto' ? 'London: check GBp vs USD' : '',
+      r.sym.endsWith('.L') && !r.ccyManual && !r.follows && _hiGlobal === 'auto' ? 'London: check GBp vs USD' : '',
+      r.follows ? `Same as your ${r.target} pick` : '',
     ].filter(Boolean).join(' · ');
+    // What a pick filled in is said on the lot that was picked, with a way out
+    const n = r.leads ? hiFollowers(r).length : 0;
+    const others = n === 1 ? `the other ${r.target} lot` : `the other ${n} ${r.target} lots`;
+    const fill = !n ? '' : `<div class="nx-hi-fill">${r.solo ? '' : `<span>Also used for ${_hiEsc(others)}.</span> `}` +
+      `<button type="button" data-hisolo="${i}">${r.solo ? `Use it for ${_hiEsc(others)}` : 'Only this one'}</button></div>`;
     return `<tr style="${dead || r.dup ? 'opacity:.45;' : ''}">
       <td style="text-align:center;"><input type="checkbox" data-hiinc="${i}"${r.include && hiSelectable(r) ? ' checked' : ''}${hiSelectable(r) ? '' : ' disabled'} style="width:15px;height:15px;accent-color:var(--gold);cursor:pointer;"></td>
-      <td><span style="font-weight:700;color:var(--gold);">${_hiEsc(r.sym)}</span>${notes ? `<div style="font-size:10px;color:var(--text3);margin-top:2px;">${notes}</div>` : ''}</td>
+      <td><span style="font-weight:700;color:var(--gold);">${_hiEsc(r.sym)}</span>${notes ? `<div style="font-size:10px;color:var(--text3);margin-top:2px;">${notes}</div>` : ''}${fill}</td>
       <td class="muted" style="text-align:center;white-space:nowrap;">${r.date || ''}</td>
       <td style="text-align:right;">${fmtQty}</td>
       <td style="text-align:right;">${fmtPx}</td>
@@ -381,7 +405,12 @@ function hiRender() {
     hiRenderSummary();
   }));
   body.querySelectorAll('select[data-hiccy]').forEach(s => s.addEventListener('change', async () => {
-    _hiRows[Number(s.dataset.hiccy)].ccyManual = s.value || null;
+    hiPickCcy(_hiRows[Number(s.dataset.hiccy)], s.value);
+    await hiRefresh();
+  }));
+  body.querySelectorAll('button[data-hisolo]').forEach(b => b.addEventListener('click', async () => {
+    const r = _hiRows[Number(b.dataset.hisolo)];
+    r.solo = !r.solo;
     await hiRefresh();
   }));
   hiRenderSummary();
@@ -435,10 +464,12 @@ async function hiCommit() {
   let created = 0;
   for (const r of lots) {
     if (!port.holdings.some(h => h.ticker === r.target)) created++;
+    // Euros someone chose are euros: not flagged later as a price saved in the wrong currency
+    const eurChosen = r.ccy === 'EUR' && (r.ccyManual || r.follows || _hiGlobal !== 'auto');
     applyBuy(port, { ticker: r.target, assetClass: r.cls, shares: r.qty, priceEur: r.priceEur,
       priceNative: r.price, currency: r.ccy, fxRate: r.rate !== 1 ? parseFloat(r.rate.toFixed(6)) : null, date: r.date,
       notes: 'CSV import' + (r.ccy !== 'EUR' ? ` (${r.ccy} ${r.price} @ ${r.rate} ECB)` : ''),
-      txExtra: { importBatch: batch } });
+      txExtra: { importBatch: batch, ...(eurChosen ? { eurChosen: true } : {}) } });
   }
 
   // Only buys dated on/after the earliest open allocation consume it — a

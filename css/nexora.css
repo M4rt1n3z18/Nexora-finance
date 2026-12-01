@@ -1591,3 +1591,8 @@ td .nx-row-del { vertical-align: middle; }
 .nx-fx-shock-r small { font-size: 12px; color: var(--text3); min-width: 120px; text-align: right; }
 @media (max-width: 1100px) { .nx-rr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .nx-rr-grid { grid-template-columns: 1fr; } }
+
+/* Import holdings: what a currency pick filled in, on the lot that was picked */
+.nx-hi-fill { font-size: 11px; line-height: 1.5; color: var(--text2); margin-top: 3px; }
+.nx-hi-fill button { border: none; background: none; padding: 0; color: var(--gold); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.nx-hi-fill button:hover { text-decoration: underline; }
