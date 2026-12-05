@@ -1,0 +1,43 @@
+:root {
+  --bg: #F6F7FB; --card: #FFFFFF; --text: #0F1320; --text2: #3D4556; --text3: #6B7386; --border: #E3E6EE;
+  --accent: #2F6BFF; --accent-soft: rgba(47, 107, 255, .10); --mint: #0FAF86;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0D0F14; --card: #151922; --text: #E8EAF0; --text2: #B4BBCA; --text3: #8A93A6; --border: #252B38;
+          --accent: #6C95FF; --accent-soft: rgba(108, 149, 255, .14); --mint: #3DF5C0; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+header { padding: 28px 0 8px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .14em; color: var(--text); font-size: 15px; }
+.brand img { width: 30px; height: 30px; border-radius: 8px; }
+.brand:hover { text-decoration: none; }
+nav { float: right; display: flex; gap: 18px; font-size: 14px; padding-top: 4px; }
+nav a { color: var(--text2); }
+.hero { padding: 56px 0 36px; }
+.hero h1 { font-size: clamp(34px, 6vw, 52px); line-height: 1.08; letter-spacing: -.02em; margin: 0 0 16px; }
+.hero p { font-size: 18px; color: var(--text2); max-width: 600px; margin: 0 0 28px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; }
+.btn:hover { text-decoration: none; filter: brightness(1.05); }
+.btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); margin-left: 8px; }
+.small { font-size: 13.5px; color: var(--text3); margin-top: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 8px 0 40px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; }
+.card p { margin: 0; color: var(--text2); font-size: 14.5px; }
+.note { background: var(--accent-soft); border-radius: 16px; padding: 18px 20px; margin: 0 0 40px; color: var(--text2); }
+.note b { color: var(--text); }
+.doc { padding: 36px 0 20px; }
+.doc h1 { font-size: 34px; letter-spacing: -.02em; margin: 0 0 6px; }
+.doc h2 { font-size: 20px; margin: 34px 0 8px; }
+.doc p, .doc li { color: var(--text2); }
+.doc ul { padding-left: 20px; }
+.doc li { margin: 4px 0; }
+.doc strong { color: var(--text); }
+footer { border-top: 1px solid var(--border); margin-top: 40px; padding: 22px 0 40px; color: var(--text3); font-size: 13.5px; }
+footer a { color: var(--text3); }
+@media (max-width: 560px) { nav { float: none; margin-top: 14px; } .btn-ghost { margin: 10px 0 0; } }
