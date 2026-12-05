@@ -356,7 +356,9 @@ const GOOGLE_TEST = (() => {
 let _google = null;
 function google() {
   if (_google) return _google;
-  const cfg = GOOGLE_TEST || readJsonFile(path.join(__dirname, 'google-client.json')) || {};
+  // Either { clientId, clientSecret } or the file as Google's console downloads it ({ installed: { client_id, client_secret } })
+  const file = GOOGLE_TEST || readJsonFile(path.join(__dirname, 'google-client.json')) || {};
+  const cfg = file.installed ? { clientId: file.installed.client_id, clientSecret: file.installed.client_secret } : file;
   const TOKEN_FILE = path.join(GOOGLE_DIR, 'token.bin');
   // The sign-in kept between launches, encrypted by the operating system (Keychain,
   // DPAPI, the Linux secret store). Where there's none it isn't kept: people sign in each launch.

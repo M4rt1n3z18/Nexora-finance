@@ -6,3 +6,4 @@ dist/
 
 # Sign in with Google: the OAuth client, kept out of the public repo (see main.js)
 google-client.json
+client_secret_*.json
