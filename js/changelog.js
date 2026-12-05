@@ -10,6 +10,18 @@
 // Newest first. `v` must match package.json exactly.
 const CHANGELOG = [
   {
+    v: '2.0.5',
+    title: 'Your data on every computer',
+    items: [
+      'Sign in with Google to keep your data in your own Google Drive and open it on your other computers. It stays encrypted with your password, so Google can\u2019t read it.',
+      'A new profile can be filled in from your Google account, and you can change anything.',
+      'Profiles already on this computer can move into your Google account in one step.',
+      'Using the same profile on two computers is safe: one no longer saves over the other\u2019s changes.',
+      'Importing holdings: pick the currency for one purchase, and the same stock\u2019s other purchases follow.',
+      'Linux: the download now also runs on regular PCs.',
+    ],
+  },
+  {
     v: '2.0.4',
     title: 'A closer look at risk',
     items: [
