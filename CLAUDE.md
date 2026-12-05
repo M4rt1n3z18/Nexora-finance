@@ -114,6 +114,10 @@ The welcome screen leads with **Sign in with Google** (Google's own button style
 - **Tests**: `npm run test:google` (13, two devices against the stand-in: PKCE, wrong `state` ignored, conflicts, offline + flush, list merge, cancel/deny/no Drive/timeout, revoked sign-in, sign-out). The app itself was run against the stand-in through `NEXORA_GOOGLE_TEST={"base","clientId","clientSecret"}` (accepted only for 127.0.0.1; plain token file, no Keychain): sign-in, prefill, files only in appDataFolder and unreadable, saves, a change from another device, automatic vs real clashes, kept only when real, offline + back, sign-out; plus the local folder's check and moving a profile.
 - **The preview** (`stub.js`) simulates it: a "choose an account" card stands in for Google's page (it says so), localStorage under `pvs_g_<sub>_` stands in for Drive, two tabs are two devices.
 
+## Website (`site/`, GitHub Pages)
+
+`https://m4rt1n3z18.github.io/Nexora-finance/`: a home page and the privacy policy (`privacy.html`), which Google requires before an OAuth app can be published. Served by GitHub Pages from the **`gh-pages` branch**, which holds only the contents of `site/` (the app's code and `main` aren't involved). Both pages carry `noindex, nofollow`: reachable by link, not listed by search engines (the user's choice). The privacy policy must stay true to the app: update it (and its date) when Nexora starts sending anything new anywhere. To publish a change: `git subtree split --prefix site -b gh-pages-new && git push origin gh-pages-new:gh-pages --force && git branch -D gh-pages-new` (the branch is only ever that folder).
+
 ## Upgrade from Marduk (2.0)
 
 1.x kept `marduk-data.json` **unencrypted** in the Drive folder and a SHA-256 hash of the password in `userData/marduk-pw.bin`. On the first start of 2.0:
