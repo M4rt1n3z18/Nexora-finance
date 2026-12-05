@@ -8,6 +8,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   profileRead:   (id)       => ipcRenderer.invoke('profile-read', id),
   profileWrite:  (id, json) => ipcRenderer.invoke('profile-write', id, json),
   profileRemove: (id)       => ipcRenderer.invoke('profile-remove', id),
+  profileCheck:  (id)       => ipcRenderer.invoke('profile-check', id),
+  profileKeep:   (id, json) => ipcRenderer.invoke('profile-keep', id, json),
+
+  // Sign in with Google: the profiles then live in the person's own Google Drive
+  googleStatus:  ()         => ipcRenderer.invoke('google-status'),
+  googleSignIn:  (lang)     => ipcRenderer.invoke('google-sign-in', lang),
+  googleCancel:  ()         => ipcRenderer.invoke('google-cancel'),
+  googleSignOut: (force)    => ipcRenderer.invoke('google-sign-out', force),
+  localProfiles: ()         => ipcRenderer.invoke('local-profiles'),
+  googleMove:    (ids)      => ipcRenderer.invoke('google-move', ids),
 
   // Upgrade from Marduk 1.x (unencrypted data + password hash), once
   legacyStatus: () => ipcRenderer.invoke('legacy-status'),

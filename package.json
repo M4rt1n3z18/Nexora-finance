@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "test:google": "node test/google-drive.test.js",
     "build": "electron-builder",
     "build-win": "electron-builder --win portable",
     "build-mac": "electron-builder --mac && rm -rf dist/mac dist/mac-arm64",
@@ -30,6 +31,8 @@
     "files": [
       "main.js",
       "updater-mac.js",
+      "google-drive.js",
+      "google-client.json",
       "carry-over.js",
       "css/**",
       "preload.js",

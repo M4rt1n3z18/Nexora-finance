@@ -1596,3 +1596,34 @@ td .nx-row-del { vertical-align: middle; }
 .nx-hi-fill { font-size: 11px; line-height: 1.5; color: var(--text2); margin-top: 3px; }
 .nx-hi-fill button { border: none; background: none; padding: 0; color: var(--gold); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
 .nx-hi-fill button:hover { text-decoration: underline; }
+
+/* Sign in with Google: Google's button in its own light/dark style (its guidelines), the account it's in, moving profiles over */
+.nx-g-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #747775; background: #FFFFFF; color: #1F1F1F; font: 500 14.5px Roboto, Inter, -apple-system, sans-serif; cursor: pointer; transition: background .15s, box-shadow .15s; }
+.nx-g-btn:hover { background: #F2F2F2; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.nx-g-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.nx-g-btn .nx-g-mark { flex-shrink: 0; }
+[data-theme="dark"] .nx-g-btn { background: #131314; color: #E3E3E3; border-color: #8E918F; }
+[data-theme="dark"] .nx-g-btn:hover { background: #1F1F21; }
+.nx-g-btn-sm { width: auto; height: 38px; font-size: 13.5px; border-radius: 10px; }
+.nx-g-alt { margin-top: 16px; }
+.nx-g-offer { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.nx-g-offer .nx-g-mark { width: 15px; height: 15px; }
+.nx-g-chip { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 18px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg2); }
+.nx-g-chip > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.nx-g-chip small { font-size: 11px; color: var(--text3); }
+.nx-g-chip b { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-g-chip a { font-size: 12px; font-weight: 600; color: var(--gold); cursor: pointer; white-space: nowrap; }
+.nx-g-wait { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.nx-g-wait .nx-g-mark { width: 30px; height: 30px; }
+.nx-g-dots { display: inline-flex; gap: 6px; }
+.nx-g-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--text3); animation: nxGdot 1.2s infinite ease-in-out; }
+.nx-g-dots i:nth-child(2) { animation-delay: .15s; } .nx-g-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes nxGdot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .nx-g-dots i { animation: none; opacity: .6; } }
+.nx-g-cancel { margin-top: 18px; }
+.nx-move-list { margin: 4px 0 16px; }
+.nx-move-row { cursor: pointer; }
+.nx-move-row input { width: 16px; height: 16px; accent-color: var(--gold); flex-shrink: 0; }
+.nx-g-line { display: flex; align-items: center; gap: 8px; }
+.nx-g-line .nx-g-mark { width: 15px; height: 15px; }
+.nx-me-google .btn-ghost { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }

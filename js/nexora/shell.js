@@ -478,21 +478,29 @@
   const CUR_KEY = 'nexora_current', api = window.electronAPI;
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-  let _accounts = [], _accountsUnreadable = false, _accSave = Promise.resolve();
+  // Profiles moved into a Google account stay in the local list, marked `movedTo`, so
+  // older versions of Nexora on other computers still find them; this one hides them.
+  let _accounts = [], _hidden = [], _accountsUnreadable = false, _accountsOffline = false, _accSave = Promise.resolve();
   const accounts = () => structuredClone(_accounts);
+  const takeList = list => { _accounts = list.filter(p => !p.movedTo); _hidden = list.filter(p => p.movedTo); };
   const saveAccounts = list => {
     if (_accountsUnreadable) return;
     _accounts = structuredClone(list);
-    const json = JSON.stringify({ format: 'nexora-profiles', version: 1, profiles: _accounts });
+    const json = JSON.stringify({ format: 'nexora-profiles', version: 1, profiles: [..._accounts, ..._hidden] });
     _accSave = _accSave.then(() => api?.profilesWrite(json))
-      .then(ok => { if (ok === false) showToast('Couldn’t save your profile settings. Check that the Google Drive folder is available', 8000); })
+      .then(ok => {
+        if (ok === false) showToast('Couldn’t save your profile settings. Check that the Google Drive folder is available', 8000);
+        else if (ok?.merged) { try { takeList(JSON.parse(ok.merged).profiles || []); } catch (e) {} }   // with what other devices changed
+      })
       .catch(e => console.error(e));
   };
   async function loadAccounts() {
     let raw = null;
+    _accountsUnreadable = false; _accountsOffline = false;
     try { raw = await api?.profilesRead(); } catch (e) {}
-    if (!raw) { _accounts = []; return; }
-    try { const f = JSON.parse(raw); _accounts = Array.isArray(f.profiles) ? f.profiles : []; }
+    if (raw && typeof raw === 'object') { _accounts = []; _hidden = []; _accountsUnreadable = true; _accountsOffline = raw.error === 'offline'; return; }
+    if (!raw) { _accounts = []; _hidden = []; return; }
+    try { const f = JSON.parse(raw); takeList(Array.isArray(f.profiles) ? f.profiles : []); }
     catch (e) { _accounts = []; _accountsUnreadable = true; }
   }
   let currentId = lsGet(CUR_KEY, null);
@@ -1122,6 +1130,11 @@
   let authView = null, authSel = null, authMsg = '', appStarted = false, _dek = null;
   let _rk = null, _rkFlow = null, _upgPw = null, _upgJson = null, _saveChain = Promise.resolve();
   let _legacy = { data: false, password: false }, FRESH_STATE = '{}', APP_VERSION = '';
+  // Sign in with Google (main.js, google-drive.js): once signed in, the profiles live in the person's own Drive
+  let _google = { available: false, signedIn: false, account: null }, _moveList = [], _gFrom = 'welcome';
+  const inGoogle = () => !!_google.account;
+  // Google's own mark, as its sign-in button guidelines ask
+  const G_MARK = '<svg class="nx-g-mark" width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
   const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${MI[name]}</svg>`;
 
   // ── Words (start screens in English and Portuguese) ──
@@ -1153,6 +1166,18 @@
       cur_pw: 'Current password', you_t: 'Tell us about you', you_s: 'You’ll keep the same password.',
       done_toast: 'Your data is now encrypted', pw_changed: 'Password changed. You’re in.',
       upg_s_nopw: 'Choose a password. Your Marduk data moves into your new profile and is saved encrypted with it from now on.', fresh_instead: 'Start with an empty profile instead', unreadable_t: 'Your profiles can’t be read right now', unreadable_s: 'Google Drive may still be syncing the Nexora folder. Nothing has been changed. Close Nexora and open it again in a minute.', err_write: 'Couldn’t save. Check that the Google Drive folder is available.', upg_check_fail: 'The new profile couldn’t be checked, so nothing was changed. Your Marduk data is untouched. Try again.', upg_gone: 'Marduk’s data file isn’t there any more. It may already have been moved into a Nexora profile.', upg_unreadable: 'Marduk’s data file couldn’t be read. It may still be syncing from Google Drive. Try again in a minute.',
+      g_btn: 'Sign in with Google', welcome_g_s: 'Sign in with Google to keep your data in your own Google Drive, on every device you use. Only you can open it, with your Nexora password.',
+      g_local: 'Use Nexora without Google, on this computer only', g_wait_t: 'Finish signing in in your browser', g_wait_s: 'Google’s page has opened in your browser. Choose your account there, then come back here.',
+      g_cancel: 'Cancel', g_in: 'Google account', g_switch: 'Use another account', g_from: 'From your Google account. You can change it.',
+      signup_g_s: 'Saved in your Google Drive and encrypted with your password. Google can’t read it.',
+      g_keep: 'Keep your data in your Google account', move_t: 'Bring your profiles into your Google account',
+      move_s: 'These profiles are on this computer. Nexora copies each one into your Google Drive, still encrypted, and checks the copy. The original stays on this computer.',
+      move_btn: 'Move to Google', move_skip: 'Not now', move_fail: 'Some profiles couldn’t be moved and are still on this computer. Try again later.', moved: 'Your profiles are now in your Google account.',
+      g_err_denied: 'Sign-in was cancelled on Google’s page. Nothing was changed.', g_err_no_drive_scope: 'Nexora needs permission to keep its files in your Google Drive. Sign in again and leave that box ticked.',
+      g_err_timeout: 'Sign-in took too long. Try again.', g_err_offline: 'Couldn’t reach Google. Check your internet connection and try again.', g_err_failed: 'Sign-in didn’t finish. Try again.',
+      g_off_t: 'Your Google Drive can’t be reached', g_off_s: 'Check your internet connection. Nothing has been changed.', g_bad_t: 'Your profiles can’t be read right now',
+      g_bad_s: 'Google Drive didn’t answer as expected. Nothing has been changed. Try again in a minute.', retry: 'Try again',
+      err_drive: 'Couldn’t reach your Google Drive. Check your connection and try again.', g_pending: 'Some changes haven’t reached your Google Drive yet. Connect to the internet, wait a moment and try again.',
     },
     pt: {   // PT-PT, tratamento por "tu"
       tag: 'O teu dinheiro,<br>com clareza.', p1: 'Orçamentos que começam no dia do salário', p2: 'Carteiras em euros, com risco e dividendos', p3: 'Recibos de vencimento lidos por ti',
@@ -1180,6 +1205,18 @@
       cur_pw: 'Palavra-passe atual', you_t: 'Fala-nos de ti', you_s: 'Mantens a mesma palavra-passe.',
       done_toast: 'Os teus dados estão agora encriptados', pw_changed: 'Palavra-passe alterada. Já entraste.',
       upg_s_nopw: 'Escolhe uma palavra-passe. Os teus dados do Marduk passam para o teu novo perfil e ficam encriptados com ela a partir de agora.', fresh_instead: 'Começar antes com um perfil vazio', unreadable_t: 'Não é possível ler os teus perfis agora', unreadable_s: 'O Google Drive ainda pode estar a sincronizar a pasta Nexora. Nada foi alterado. Fecha a Nexora e abre-a outra vez daqui a um minuto.', err_write: 'Não foi possível guardar. Confirma que a pasta do Google Drive está disponível.', upg_check_fail: 'Não foi possível verificar o novo perfil, por isso nada foi alterado. Os teus dados do Marduk estão intactos. Tenta outra vez.', upg_gone: 'O ficheiro de dados do Marduk já não está lá. Pode já ter passado para um perfil da Nexora.', upg_unreadable: 'Não foi possível ler o ficheiro de dados do Marduk. Pode ainda estar a sincronizar com o Google Drive. Tenta outra vez daqui a um minuto.',
+      g_btn: 'Iniciar sessão com o Google', welcome_g_s: 'Inicia sessão com o Google para guardares os teus dados no teu próprio Google Drive, em todos os dispositivos que usas. Só tu os consegues abrir, com a tua palavra-passe da Nexora.',
+      g_local: 'Usar a Nexora sem Google, só neste computador', g_wait_t: 'Termina o início de sessão no browser', g_wait_s: 'A página da Google abriu no teu browser. Escolhe lá a tua conta e depois volta aqui.',
+      g_cancel: 'Cancelar', g_in: 'Conta Google', g_switch: 'Usar outra conta', g_from: 'Da tua conta Google. Podes alterá-lo.',
+      signup_g_s: 'Guardado no teu Google Drive e encriptado com a tua palavra-passe. A Google não o consegue ler.',
+      g_keep: 'Guardar os teus dados na tua conta Google', move_t: 'Traz os teus perfis para a tua conta Google',
+      move_s: 'Estes perfis estão neste computador. A Nexora copia cada um para o teu Google Drive, sempre encriptado, e confirma a cópia. O original fica neste computador.',
+      move_btn: 'Mover para a Google', move_skip: 'Agora não', move_fail: 'Alguns perfis não foram movidos e continuam neste computador. Tenta outra vez mais tarde.', moved: 'Os teus perfis estão agora na tua conta Google.',
+      g_err_denied: 'O início de sessão foi cancelado na página da Google. Nada foi alterado.', g_err_no_drive_scope: 'A Nexora precisa de autorização para guardar os ficheiros no teu Google Drive. Inicia sessão outra vez e deixa essa opção marcada.',
+      g_err_timeout: 'O início de sessão demorou demasiado. Tenta outra vez.', g_err_offline: 'Não foi possível contactar a Google. Verifica a ligação à internet e tenta outra vez.', g_err_failed: 'O início de sessão não terminou. Tenta outra vez.',
+      g_off_t: 'Não é possível aceder ao teu Google Drive', g_off_s: 'Verifica a ligação à internet. Nada foi alterado.', g_bad_t: 'Não é possível ler os teus perfis agora',
+      g_bad_s: 'O Google Drive não respondeu como esperado. Nada foi alterado. Tenta outra vez daqui a um minuto.', retry: 'Tentar outra vez',
+      err_drive: 'Não foi possível aceder ao teu Google Drive. Verifica a ligação e tenta outra vez.', g_pending: 'Algumas alterações ainda não chegaram ao teu Google Drive. Liga-te à internet, espera um pouco e tenta outra vez.',
     },
   };
   STR.zh = {   // 简体中文
@@ -1208,6 +1245,18 @@
     cur_pw: '当前密码', you_t: '介绍一下你自己', you_s: '你将继续使用相同的密码。',
     done_toast: '你的数据现已加密', pw_changed: '密码已更改，你已登录。',
     upg_s_nopw: '设置一个密码。你的 Marduk 数据将转入新资料，并从此用它加密保存。', fresh_instead: '改为从空白资料开始', unreadable_t: '暂时无法读取你的资料', unreadable_s: 'Google 云端硬盘可能仍在同步 Nexora 文件夹。没有任何更改。请关闭 Nexora，一分钟后再打开。', err_write: '无法保存。请检查 Google 云端硬盘文件夹是否可用。', upg_check_fail: '无法验证新资料，因此没有做任何更改。你的 Marduk 数据完好无损。请重试。', upg_gone: '找不到 Marduk 的数据文件。它可能已转入 Nexora 资料。', upg_unreadable: '无法读取 Marduk 的数据文件。它可能仍在从 Google 云端硬盘同步。请一分钟后重试。',
+    g_btn: '使用 Google 账号登录', welcome_g_s: '使用 Google 账号登录，把数据保存在你自己的 Google 云端硬盘中，在你的每台设备上都能使用。只有你能用 Nexora 密码打开它。',
+    g_local: '不使用 Google，仅在此电脑上使用 Nexora', g_wait_t: '请在浏览器中完成登录', g_wait_s: 'Google 的页面已在浏览器中打开。请在那里选择你的账号，然后回到这里。',
+    g_cancel: '取消', g_in: 'Google 账号', g_switch: '使用其他账号', g_from: '来自你的 Google 账号，可以修改。',
+    signup_g_s: '保存在你的 Google 云端硬盘中，并用你的密码加密。Google 无法读取。',
+    g_keep: '把数据保存在你的 Google 账号中', move_t: '把你的资料移到 Google 账号',
+    move_s: '这些资料在这台电脑上。Nexora 会把每一份复制到你的 Google 云端硬盘（依然加密），并核对副本。原文件仍保留在这台电脑上。',
+    move_btn: '移到 Google', move_skip: '以后再说', move_fail: '部分资料未能移动，仍保留在这台电脑上。请稍后重试。', moved: '你的资料现已在你的 Google 账号中。',
+    g_err_denied: '已在 Google 页面上取消登录。没有任何更改。', g_err_no_drive_scope: 'Nexora 需要权限才能在你的 Google 云端硬盘中保存文件。请重新登录并保持勾选该选项。',
+    g_err_timeout: '登录时间过长，请重试。', g_err_offline: '无法连接 Google。请检查网络连接后重试。', g_err_failed: '登录未完成，请重试。',
+    g_off_t: '无法访问你的 Google 云端硬盘', g_off_s: '请检查网络连接。没有任何更改。', g_bad_t: '暂时无法读取你的资料',
+    g_bad_s: 'Google 云端硬盘没有正常响应。没有任何更改。请一分钟后重试。', retry: '重试',
+    err_drive: '无法访问你的 Google 云端硬盘。请检查网络后重试。', g_pending: '部分更改尚未同步到你的 Google 云端硬盘。请连接网络，稍等片刻后重试。',
   };
   const T = (k, vars) => { let s = STR[LANG]?.[k] ?? STR.en[k] ?? k; if (vars && typeof s === 'string') for (const [a, b] of Object.entries(vars)) s = s.replace('{' + a + '}', b); return s; };
 
@@ -1242,17 +1291,100 @@
   // Each profile is one file, Nexora/<id>.nexora, moved by main.js and never readable there.
   // Saves, password changes and new recovery keys all go through one queue, so a
   // re-keyed file can't be overwritten by a save that still had the old keys.
-  const _keys = {};
-  const readFile = async id => { try { const raw = await api?.profileRead(id); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } };
-  const putFile = async (id, f) => { const ok = await api?.profileWrite(id, JSON.stringify(f)); if (ok) _keys[id] = f.keys; return !!ok; };
+  // _raw: each file exactly as this computer last read or wrote it, to tell when
+  // another device has saved since. main.js won't write over a file changed
+  // elsewhere: it answers { conflict, raw } with the newer one, which is then used
+  // here, and keeps this computer's version in the local backups.
+  const _keys = {}, _raw = {};
+  const readFile = async id => {
+    let raw = null;
+    try { raw = await api?.profileRead(id); } catch (e) { return null; }
+    if (raw && typeof raw === 'object') throw new Error('drive:' + raw.error);   // Drive unreachable: not the same as no file
+    if (!raw) return null;
+    try { const f = JSON.parse(raw); _raw[id] = raw; return f; } catch (e) { return null; }
+  };
+  let _pendingSaid = false;
+  const putFile = async (id, f) => {
+    const text = JSON.stringify(f), r = await api?.profileWrite(id, text);
+    if (r && r.conflict) return r;
+    if (r) { _keys[id] = f.keys; _raw[id] = text; }
+    if (r?.pending && !_pendingSaid) { _pendingSaid = true; showToast('Saved on this computer. It goes to your Google Drive when you’re back online.', 7000); }
+    return !!r;
+  };
   const enqueue = fn => { const p = _saveChain.then(fn); _saveChain = p.catch(() => {}); return p; };
+  const sealed = async (json, keys) => { const iv = crypto.getRandomValues(new Uint8Array(12));
+    return { format: 'nexora-encrypted', version: 1, kdf: { name: 'PBKDF2-SHA256', rounds: KDF_ROUNDS }, keys,
+             iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, _dek, te.encode(json))) }; };
   async function writeFile(id, json, keys) {
     keys = keys || _keys[id] || (await readFile(id))?.keys;
     if (!keys) return false;
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    return putFile(id, { format: 'nexora-encrypted', version: 1, kdf: { name: 'PBKDF2-SHA256', rounds: KDF_ROUNDS }, keys,
-      iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, _dek, te.encode(json))) });
+    const f = await sealed(json, keys), r = await putFile(id, f);
+    if (r?.conflict) return settle(id, r.raw, json, keys, JSON.stringify(f));
+    return r;
   }
+  // What a save changes that nobody typed: prices and what comes with them, value
+  // history, detected dividends, the AI summary, which portfolio is open. A clash
+  // over only these is no clash: real changes win over them, either way round.
+  const AUTO_FIELDS = ['currentPrice', 'currentPriceNative', 'priceCurrency', 'fxRateUsed', 'priceUpdatedAt', 'dayChangePct', 'sector', 'logoUrl',
+    'dividendPerShare', 'dividendPerShareNative', 'dividendCurrency', 'forwardYield', 'trailingYield', 'exDivDate', 'nextPayDate', 'nextEarningsDate', 'earningsDateEnd', 'dividends'];
+  function madeByPeople(json) {
+    let s; try { s = JSON.parse(json); } catch (e) { return null; }
+    delete s.nwHistory; delete s.aiSummaries; delete s.dividendLog; delete s.activePortfolioId;
+    for (const p of s.portfolios || []) { delete p.portHistory; for (const h of p.holdings || []) for (const k of AUTO_FIELDS) delete h[k]; }
+    return JSON.stringify(s);
+  }
+  // Another device saved first. Compared with what this computer last had (`_raw`):
+  // only automatic changes there → this save goes ahead; only automatic changes here
+  // → theirs is used; real changes on both sides → theirs is used and this one is
+  // in the local backups, with a message. Combining both comes later.
+  async function settle(id, raw, mine, keys, attempt, again = true) {
+    let base = null, theirs = null;
+    try { base = _raw[id] ? await decryptWith(_dek, JSON.parse(_raw[id])) : null; theirs = await decryptWith(_dek, JSON.parse(raw)); } catch (e) {}
+    if (base != null && theirs != null) {
+      const B = madeByPeople(base), M = madeByPeople(mine), Th = madeByPeople(theirs);
+      if (M === Th || M === B) return useRemote(id, raw, false);
+      if (Th === B && again) {                     // build on theirs, once; another clash goes to the backups
+        _raw[id] = raw;
+        const f = await sealed(mine, JSON.parse(raw).keys || keys), r = await putFile(id, f);
+        return r?.conflict ? settle(id, r.raw, mine, keys, JSON.stringify(f), false) : r;
+      }
+    }
+    await api?.profileKeep?.(id, attempt);
+    return useRemote(id, raw, true);
+  }
+  // Another device saved this profile: its version becomes this computer's. `kept`:
+  // this computer had a change of its own too, which main.js kept in the backups.
+  async function useRemote(id, raw, kept) {
+    let f, json;
+    try { f = JSON.parse(raw); json = await decryptWith(_dek, f); }
+    catch (e) { console.error('A newer copy that can’t be opened here:', e); window.lockApp?.(); return false; }   // a different key: ask again
+    _keys[id] = f.keys; _raw[id] = raw;
+    if (id !== currentId) return true;
+    _vaultJson = json;
+    try { await load(); syncCats(); renderAll(); } catch (e) { console.error(e); }
+    showToast(kept ? 'Changed on another device first: Nexora opened that version. What this computer had is kept in Backups.'
+                   : 'Updated with changes from your other device.', 8000);
+    return true;
+  }
+  // Every so often, and when Nexora comes back to the front: has another device saved?
+  // Never while someone is typing; the newer version waits until they stop.
+  let _checking = false;
+  async function checkRemote() {
+    if (!appStarted || !_dek || !currentId || _checking || !api?.profileCheck) return;
+    if (document.getElementById('nx-auth')?.classList.contains('open')) return;
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && ae.matches?.('input, textarea, select, [contenteditable="true"]')) return;
+    _checking = true;
+    try {
+      if (!(await api.profileCheck(currentId))?.changed) return;
+      await enqueue(async () => {
+        const raw = await api.profileRead(currentId);
+        if (typeof raw === 'string' && raw !== _raw[currentId]) await useRemote(currentId, raw, false);
+      });
+    } catch (e) { console.error(e); } finally { _checking = false; }
+  }
+  setInterval(checkRemote, 45000);
+  window.addEventListener('focus', () => setTimeout(checkRemote, 400));
   const decryptWith = async (dek, f) => td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(f.iv) }, dek, unb64(f.data)));
   async function openFile(id, secret, slot = 'password') {
     const f = await readFile(id);
@@ -1264,10 +1396,14 @@
   }
   // A new key slot (new password or recovery key) for the open profile, in the save queue
   const rekey = (id, slot, secret) => enqueue(async () => {
-    const f = await readFile(id);
-    if (!f?.keys) return false;
-    f.keys = { ...f.keys, [slot]: await wrapDek(_dek, secret) };
-    return putFile(id, f);
+    for (let i = 0; i < 2; i++) {          // saved elsewhere in between: read it again and redo
+      const f = await readFile(id).catch(() => null);
+      if (!f?.keys) return false;
+      f.keys = { ...f.keys, [slot]: await wrapDek(_dek, secret) };
+      const r = await putFile(id, f);
+      if (!r?.conflict) return r;
+    }
+    return false;
   });
   // What state.js loads and saves through. Backups of a profile are encrypted with the same
   // data key, so they open in the session that's unlocked; Marduk's old backups are plain JSON.
@@ -1320,22 +1456,39 @@
     const msg = authMsg ? `<div class="nx-auth-ok">${CHECK}${escH(authMsg)}</div>` : '';
     const first = a => escH((a?.name || '').split(/\s+/)[0]);
     switch (authView) {
-      case 'welcome': return `
+      case 'welcome': return _google.available ? `
+        <h1>${T('welcome_t')}</h1><p class="nx-auth-sub">${T('welcome_g_s')}</p>
+        ${err}<button type="button" class="nx-g-btn" data-act="g-in">${G_MARK}<span>${T('g_btn')}</span></button>
+        <p class="nx-auth-alt nx-g-alt"><a data-go="${_legacy.data ? 'upgrade' : 'signup'}">${T('g_local')}</a></p>` : `
         <h1>${T('welcome_t')}</h1><p class="nx-auth-sub">${T('welcome_s')}</p>
         <button class="btn nx-auth-primary" data-go="signup">${T('create')}</button>`;
-      case 'signup': return `
-        <button class="nx-auth-back" data-go="${list.length ? 'login' : _legacy.data ? 'upgrade' : 'welcome'}">${CHEV_R}${list.length ? T('back_login') : T('back')}</button>
+      case 'google-wait': return `
+        <div class="nx-g-wait">${G_MARK}<span class="nx-g-dots"><i></i><i></i><i></i></span></div>
+        <h1>${T('g_wait_t')}</h1><p class="nx-auth-sub">${T('g_wait_s')}</p>
+        <button type="button" class="btn-ghost nx-g-cancel" data-act="g-cancel">${T('g_cancel')}</button>`;
+      case 'move': return `
+        ${gChip()}
+        <h1>${T('move_t')}</h1><p class="nx-auth-sub">${T('move_s')}</p>
+        <form id="nx-move" novalidate>
+          <div class="nx-acct-list nx-move-list">${_moveList.map(a => `<label class="nx-acct nx-move-row"><input type="checkbox" name="pick" value="${escH(a.id)}" checked>
+            ${avatarHtml(a)}<span class="nx-acct-text"><b>${escH(a.name)}</b><small>${escH(a.email || T('no_email'))}</small></span></label>`).join('')}</div>
+          ${err}<button class="btn nx-auth-primary" type="submit">${T('move_btn')}</button>
+        </form>
+        <p class="nx-auth-alt"><a data-act="move-skip">${T('move_skip')}</a></p>`;
+      case 'signup': { const g = inGoogle() ? _google.account : null; return `
+        ${g && !list.length ? gChip() : `<button class="nx-auth-back" data-go="${list.length ? 'login' : _legacy.data ? 'upgrade' : 'welcome'}">${CHEV_R}${list.length ? T('back_login') : T('back')}</button>`}
         ${steps(T('steps_new'), 0)}
-        <h1>${T('signup_t')}</h1><p class="nx-auth-sub">${T('signup_s')}</p>
+        <h1>${T('signup_t')}</h1><p class="nx-auth-sub">${T(g ? 'signup_g_s' : 'signup_s')}</p>
         <form id="nx-signup" novalidate>
-          <label class="nx-f"><span>${T('name')}</span><input name="name" autocomplete="name" placeholder="${T('name_ph')}"></label>
-          <label class="nx-f"><span>${T('email')} <em>${T('optional')}</em></span><input name="email" type="email" autocomplete="email" placeholder="you@example.com"></label>
+          <label class="nx-f"><span>${T('name')}</span><input name="name" autocomplete="name" placeholder="${T('name_ph')}" value="${escH(g?.name || '')}">${g?.name ? `<small>${T('g_from')}</small>` : ''}</label>
+          <label class="nx-f"><span>${T('email')} <em>${T('optional')}</em></span><input name="email" type="email" autocomplete="email" placeholder="you@example.com" value="${escH(g?.email || '')}"></label>
           ${pwField('pw', T('password'), T('pw_ph'), 'new-password', true)}
           ${pwField('pw2', T('confirm'), T('again'), 'new-password', false)}
           ${err}<button class="btn nx-auth-primary" type="submit">${T('create')}</button>
         </form>
-        ${list.length ? `<p class="nx-auth-alt">${T('have')} <a data-go="login">${T('login')}</a></p>` : ''}`;
+        ${list.length ? `<p class="nx-auth-alt">${T('have')} <a data-go="login">${T('login')}</a></p>` : ''}`; }
       case 'login': return `
+        ${inGoogle() ? gChip() : ''}
         <h1>${T('login_t')}</h1><p class="nx-auth-sub">${list.length > 1 ? T('login_many') : T('login_one')}</p>
         ${msg}<div class="nx-acct-list">${(list.length > 1 ? list : [sel]).map(a => acctRow(a, a.id === sel.id)).join('')}</div>
         <form id="nx-login" novalidate>
@@ -1343,7 +1496,8 @@
           <div class="nx-auth-row"><span></span><a data-go="forgot">${T('forgot')}</a></div>
           ${err}<button class="btn nx-auth-primary" type="submit">${T('login')}</button>
         </form>
-        <p class="nx-auth-alt">${T('new_here')} <a data-go="signup">${T('create_one')}</a></p>`;
+        <p class="nx-auth-alt">${T('new_here')} <a data-go="signup">${T('create_one')}</a></p>
+        ${_google.available && !inGoogle() ? `<p class="nx-auth-alt nx-g-offer">${G_MARK}<a data-act="g-in">${T('g_keep')}</a></p>` : ''}`;
       case 'locked': { const a = currentAccount(); return `
         ${avatarHtml(a, 'nx-avatar-xl nx-auth-me')}
         <h1 class="nx-center">${T('locked_t')}</h1><p class="nx-auth-sub nx-center">${T('locked_s', { name: first(a) })}</p>
@@ -1383,19 +1537,75 @@
           ${err}<button class="btn nx-auth-primary" type="submit">${T('continue')}</button>
         </form>
         <p class="nx-auth-alt"><a data-go="signup">${T('fresh_instead')}</a></p>`;
-      case 'unreadable': return `
+      case 'unreadable': return inGoogle() ? `
+        ${gChip()}<h1>${T(_accountsOffline ? 'g_off_t' : 'g_bad_t')}</h1><p class="nx-auth-sub">${T(_accountsOffline ? 'g_off_s' : 'g_bad_s')}</p>
+        <button type="button" class="btn nx-auth-primary" data-act="retry">${T('retry')}</button>` : `
         <h1>${T('unreadable_t')}</h1><p class="nx-auth-sub">${T('unreadable_s')}</p>`;
       case 'upgrade-you': return `
         ${steps(T('steps_upg'), 1)}
         <h1>${T('you_t')}</h1><p class="nx-auth-sub">${T('you_s')}</p>
         <form id="nx-upgrade-you" novalidate>
-          <label class="nx-f"><span>${T('name')}</span><input name="name" autocomplete="name" placeholder="${T('name_ph')}"></label>
-          <label class="nx-f"><span>${T('email')} <em>${T('optional')}</em></span><input name="email" type="email" autocomplete="email" placeholder="you@example.com"></label>
+          <label class="nx-f"><span>${T('name')}</span><input name="name" autocomplete="name" placeholder="${T('name_ph')}" value="${escH(_google.account?.name || '')}"></label>
+          <label class="nx-f"><span>${T('email')} <em>${T('optional')}</em></span><input name="email" type="email" autocomplete="email" placeholder="you@example.com" value="${escH(_google.account?.email || '')}"></label>
           ${err}<button class="btn nx-auth-primary" type="submit">${T('continue')}</button>
         </form>`;
     }
     return '';
   }
+
+  // Which Google account the profiles are in, and the way to another one
+  const gChip = () => !_google.account ? '' : `<div class="nx-g-chip">${G_MARK}<span><small>${T('g_in')}</small><b>${escH(_google.account.email)}</b></span><a data-act="g-switch">${T('g_switch')}</a></div>`;
+  async function loadGoogle() { try { _google = (await api?.googleStatus?.()) || _google; } catch (e) {} }
+  function startView() {
+    if (_accountsUnreadable) return 'unreadable';
+    if (accounts().length) return currentAccount() ? 'locked' : 'login';
+    if (inGoogle()) return _legacy.data ? 'upgrade' : 'signup';
+    return _legacy.data && !_google.available ? 'upgrade' : 'welcome';
+  }
+  // The browser opens Google's page; Nexora waits here until it answers
+  async function googleSignIn() {
+    _gFrom = authView === 'google-wait' ? _gFrom : authView;
+    nxAuthShow('google-wait');
+    const r = await api?.googleSignIn?.(LANG);
+    await loadGoogle();
+    if (!r || r.error) {
+      // back where it started, unless that screen no longer fits (another account was dropped first)
+      const back = ['google-wait', 'move', 'unreadable'].includes(_gFrom) || (!accounts().length && ['login', 'locked'].includes(_gFrom)) || (!inGoogle() && _gFrom === 'signup' && !accounts().length) ? startView() : _gFrom;
+      nxAuthShow(back);
+      if (r?.error && r.error !== 'cancelled') authErr(T('g_err_' + (['denied', 'no_drive_scope', 'timeout', 'offline'].includes(r.error) ? r.error : 'failed')));
+      return;
+    }
+    return afterGoogle();
+  }
+  // Signed in: their profiles in Drive, or the ones on this computer to bring along, or a new one
+  async function afterGoogle() {
+    await loadAccounts();
+    if (_accountsUnreadable) return nxAuthShow('unreadable');
+    const here = (await api?.localProfiles?.()) || [];
+    if (here.length) { _moveList = here; return nxAuthShow('move'); }
+    if (!accounts().some(a => a.id === currentId)) setCurrent(null);
+    authSel = currentId || accounts()[0]?.id || null;
+    return nxAuthShow(accounts().length ? 'login' : _legacy.data ? 'upgrade' : 'signup');
+  }
+  async function googleSwitch() {
+    const r = await api?.googleSignOut?.(false);
+    if (r?.pending) return authErr(T('g_pending'));
+    await loadGoogle(); setCurrent(null); Object.keys(_raw).forEach(k => delete _raw[k]);
+    await loadAccounts();
+    return googleSignIn();
+  }
+  // Off Google on this computer: the data stays in Drive, the copy here goes
+  window.nxGoogleSignOut = async () => {
+    const r = await api?.googleSignOut?.(false);
+    if (r?.pending) { nexoraAlert(T('g_pending')); return false; }
+    document.getElementById('nx-me')?.classList.remove('open');
+    await loadGoogle();
+    window.nxSignOut();
+    await loadAccounts();
+    nxAuthShow(startView());
+    return true;
+  };
+  window.nxGoogleKeep = () => { document.getElementById('nx-me')?.classList.remove('open'); window.nxSignOut(); googleSignIn(); };
 
   function nxAuthShow(view) {
     let el = document.getElementById('nx-auth');
@@ -1439,7 +1649,8 @@
     if (waitFor && lockState(waitFor).until > Date.now()) showWait(waitFor);
   }
   const authErr = (txt, shake = true) => {
-    const el = document.getElementById('nx-auth'), e = el.querySelector('.nx-auth-err');
+    const el = document.getElementById('nx-auth'), e = el?.querySelector('.nx-auth-err');
+    if (!e) return;
     e.textContent = txt;
     if (shake) { const f = el.querySelector('.nx-auth-form'); f.classList.remove('nx-shake'); void f.offsetWidth; f.classList.add('nx-shake'); }
   };
@@ -1465,6 +1676,11 @@
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([txt], { type: 'text/plain' })), download: `Nexora recovery key${who ? ' - ' + who : ''}.txt` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
     }
+    if (act === 'g-in') return googleSignIn();
+    if (act === 'g-cancel') { api?.googleCancel?.(); return; }
+    if (act === 'g-switch') return googleSwitch();
+    if (act === 'move-skip') return nxAuthShow(accounts().length ? 'login' : _legacy.data ? 'upgrade' : 'signup');
+    if (act === 'retry') return (async () => { await loadAccounts(); nxAuthShow(startView()); })();
     const go = t.closest('[data-go]');
     if (!go) return;
     authMsg = '';
@@ -1555,6 +1771,19 @@
       _upgPw = pw; _upgJson = L.json;
       return nxAuthShow('upgrade-you');
     }
+    if (f.id === 'nx-move') {
+      const ids = [...f.querySelectorAll('input[name="pick"]:checked')].map(x => x.value);   // not name="id": that would hide the form's own id
+      if (!ids.length) return nxAuthShow(accounts().length ? 'login' : 'signup');
+      busy(true, '…');
+      const r = await api?.googleMove?.(ids);
+      await loadAccounts();
+      busy(false);
+      if (!r || r.failed?.length) { _moveList = (await api?.localProfiles?.()) || []; if (_moveList.length) { nxAuthShow('move'); return authErr(T('move_fail')); } }
+      authMsg = T('moved');
+      if (!accounts().some(a => a.id === currentId)) setCurrent(null);
+      authSel = currentId || accounts()[0]?.id || null;
+      return nxAuthShow(accounts().length ? 'login' : 'signup');
+    }
     if (f.id === 'nx-rk-confirm') {
       if (normKey(v('last')) !== normKey(_rk).slice(-4)) return authErr(T('err_last'));
       const flow = _rkFlow; _rk = null; _rkFlow = null;
@@ -1570,7 +1799,9 @@
       if (!pw) return authErr(T('err_pw'));
       busy(true, T('unlocking'));
       let opened = null;
-      try { opened = await openFile(a.id, pw); } catch (x) {}
+      const before = _raw[a.id];                       // what this computer had before it was locked
+      try { opened = await openFile(a.id, pw); }
+      catch (x) { if (String(x.message).startsWith('drive:')) { busy(false); return authErr(T('err_drive'), false); } }
       if (!opened) {
         busy(false);
         const s = registerFail(a.id);
@@ -1578,11 +1809,17 @@
         return authErr(`${T('err_wrong')} ${s.round ? '' : T('err_left', { n: 5 - s.fails })}`.trim());
       }
       localStorage.removeItem(lockKey(a.id));
-      _dek = opened.dek; _vaultJson = opened.json;
+      _dek = opened.dek;
       const resume = locked && appStarted && a.id === currentId;
+      const changed = resume && before && before !== _raw[a.id];
+      if (!resume || changed) _vaultJson = opened.json;
       updateAccount(a.id, { lastLogin: new Date().toISOString() });
       setCurrent(a.id);
-      return enterApp(resume);
+      enterApp(resume);
+      // Unlocking used to carry on with the data held from before the lock, and its next
+      // save went over whatever another device had saved meanwhile
+      if (changed) { try { await load(); syncCats(); renderAll(); showToast('Updated with changes from your other device.', 7000); } catch (x) { console.error(x); } }
+      return;
     }
     if (f.id === 'nx-forgot') {
       const id = document.getElementById('nx-auth').dataset.locked ? currentId : authSel;
@@ -1901,7 +2138,7 @@
         </div></div>
       <form id="nx-me-profile" novalidate>
         <label class="nx-f"><span>Name</span><input name="name" value="${escH(a.name)}" autocomplete="name"></label>
-        <label class="nx-f"><span>Email</span><input name="email" type="email" value="${escH(a.email || '')}" placeholder="you@example.com" autocomplete="email"><small>Stays on this computer.</small></label>
+        <label class="nx-f"><span>Email</span><input name="email" type="email" value="${escH(a.email || '')}" placeholder="you@example.com" autocomplete="email"><small>${inGoogle() ? 'Shown on your log-in screen.' : 'Stays on this computer.'}</small></label>
         <div class="nx-auth-err"></div>
         <div class="nx-me-foot"><span class="nx-me-meta">Member since ${fmtLong(a.createdAt)}</span><button class="btn" type="submit">Save changes</button></div>
       </form>`;
@@ -1958,12 +2195,18 @@
         <button type="button" data-act="backups">${tile('amber', 'archive')}<b>Backups</b><small>Daily copies, last 10 days</small></button>
       </div>
       <div class="nx-me-group"><h3>Where your data lives</h3>
-        <ul class="nx-me-facts"><li>${icon('lock', 15)}<span><b>Your finances</b>: encrypted on this computer with your password, then saved as one file in your Google Drive folder. Without your password or recovery key it’s unreadable, to Google too.</span></li>
+        <ul class="nx-me-facts">${inGoogle()
+          ? `<li>${icon('lock', 15)}<span><span><b>Your finances</b>: encrypted on this computer with your password, then saved in the Google Drive of</span> <b>${escH(_google.account.email)}</b><span>, in a private area only Nexora can open. Google can’t read them. A copy stays on this computer, so Nexora also works offline.</span></span></li>`
+          : `<li>${icon('lock', 15)}<span><b>Your finances</b>: encrypted on this computer with your password, then saved as one file in your Google Drive folder. Without your password or recovery key it’s unreadable, to Google too.</span></li>`}
           <li>${icon('shieldCheck', 15)}<span><b>Your password</b>: never stored anywhere. It only unlocks the key that opens your file.</span></li>
           <li>${icon('sparkles', 15)}<span><b>AI features</b>: off unless you add a key. What they see is listed under AI features.</span></li></ul>
         <button type="button" class="nx-me-link" data-act="peek">${icon('eye', 14)}${mePeek ? 'Hide' : 'See'} what’s saved in your Drive</button>
         ${mePeek ? `<pre class="nx-me-peek">${escH(mePeekText)}…</pre>` : ''}</div>
-      <div class="nx-me-danger"><div><h3>Delete profile</h3><p>Removes ${escH(a.name)}'s profile from this computer.</p></div><button type="button" class="nx-btn-danger" data-act="delete">Delete profile</button></div>`;
+      ${inGoogle() ? `<div class="nx-me-group nx-me-inline nx-me-google"><div><h3>Google account</h3><p class="nx-g-line">${G_MARK}<b>${escH(_google.account.email)}</b></p></div>
+          <button type="button" class="btn-ghost" data-act="g-out">${icon('logout', 15)}Sign out of Google on this computer</button></div>`
+        : _google.available ? `<div class="nx-me-group nx-me-inline nx-me-google"><div><h3>Google account</h3><p>Keep your data in your own Google Drive and use it on your other devices.</p></div>
+          <button type="button" class="nx-g-btn nx-g-btn-sm" data-act="g-keep">${G_MARK}<span>Sign in with Google</span></button></div>` : ''}
+      <div class="nx-me-danger"><div><h3>Delete profile</h3><p>${inGoogle() ? `Removes ${escH(a.name)}'s profile from your Google Drive and this computer.` : `Removes ${escH(a.name)}'s profile from this computer.`}</p></div><button type="button" class="nx-btn-danger" data-act="delete">Delete profile</button></div>`;
   }
   // What the rule gives this month, so "2" or "4" is never a guess
   function payHint(p) {
@@ -2065,6 +2308,11 @@
         if (act === 'photo-pick') document.getElementById('nx-av-file')?.click();
         if (act === 'photo-remove') { updateAccount(currentId, { avatar: { kind: 'initials' } }); meAvTab = 'initials'; applyProfile(); renderMe(); }
         if (act === 'signout') nxSignOut();
+        if (act === 'g-keep') window.nxGoogleKeep();
+        if (act === 'g-out') {
+          if (!await nexoraConfirm('Sign out of Google on this computer?\n\nYour data stays in your Google Drive. Nexora closes your profile here and removes this computer’s copy.', 'Sign out of Google')) return;
+          await window.nxGoogleSignOut();
+        }
         if (act === 'setup') { el.classList.remove('open'); window.nxOpenSetup(); }
         if (act === 'export') exportData();
         if (act === 'import') { el.classList.remove('open'); importData(); }
@@ -2669,9 +2917,12 @@
     (async () => {
       FRESH_STATE = JSON.stringify(state);          // a new profile starts from the app's empty state
       try { APP_VERSION = (await api?.getVersion()) || ''; } catch (e) {}
+      await loadGoogle();
       await loadAccounts();
       try { _legacy = (await api?.legacyStatus()) || _legacy; } catch (e) {}
-      nxAuthShow(_accountsUnreadable ? 'unreadable' : accounts().length ? (currentAccount() ? 'locked' : 'login') : _legacy.data ? 'upgrade' : 'welcome');
+      // Signed in with Google but nothing there yet: profiles on this computer can come along
+      if (inGoogle() && !_accountsUnreadable && !accounts().length) { const here = (await api?.localProfiles?.()) || []; if (here.length) { _moveList = here; return nxAuthShow('move'); } }
+      nxAuthShow(startView());
     })();
   });
 })();

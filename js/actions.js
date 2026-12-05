@@ -959,7 +959,7 @@ async function openBackupsModal() {
   backups.forEach(b => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:9px 4px;border-bottom:1px solid var(--border);';
-    row.innerHTML = `<span style="flex:1;font-size:13px;font-weight:600;">${fmtDay(b.date)}${b.legacy ? ' <span class="muted" style="font-weight:400;">· from Marduk</span>' : ''}</span>
+    row.innerHTML = `<span style="flex:1;font-size:13px;font-weight:600;">${fmtDay(b.date)}${b.legacy ? ' <span class="muted" style="font-weight:400;">· from Marduk</span>' : ''}${b.kept ? ' <span class="muted" style="font-weight:400;">· kept from this computer</span>' : ''}</span>
       <span class="muted" style="font-size:12px;">${b.sizeKb} KB</span>`;
     const btn = document.createElement('button');
     btn.className = 'btn-ghost';

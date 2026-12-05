@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -335,36 +335,202 @@ function writeAtomic(file, text) {
 }
 const readIfExists = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
 
-ipcMain.handle('profiles-read', () => { try { return readIfExists(PROFILES_FILE); } catch (e) { return null; } });
-ipcMain.handle('profiles-write', (event, json) => {
-  try { JSON.parse(json); writeAtomic(PROFILES_FILE, json); return true; }
-  catch (e) { console.error('Profiles save error:', e); return false; }
+const readJsonFile = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } };
+const hashOf = text => require('crypto').createHash('sha256').update(text).digest('hex');
+
+// ── Sign in with Google (google-drive.js) ─────────────────────────────────────
+// Once someone signs in, their profiles live in their own Google Drive, in
+// Nexora's private area, with a copy on this computer. Without a sign-in nothing
+// changes: the profiles stay in the Google Drive folder, or on this computer.
+// The OAuth client comes from google-client.json beside this file, kept out of
+// git: { "clientId": "….apps.googleusercontent.com", "clientSecret": "…" }. Google
+// treats an installed app's secret as public, but there's no reason to publish it.
+// Tests point everything at a stand-in on 127.0.0.1 through NEXORA_GOOGLE_TEST
+// ({ base, clientId, clientSecret }); no other address is accepted there.
+const { createGoogle } = require('./google-drive');
+const GOOGLE_DIR = path.join(app.getPath('userData'), 'google');
+const GOOGLE_TEST = (() => {
+  try { const t = JSON.parse(process.env.NEXORA_GOOGLE_TEST || 'null'); return t && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(t.base) ? t : null; }
+  catch (e) { return null; }
+})();
+let _google = null;
+function google() {
+  if (_google) return _google;
+  const cfg = GOOGLE_TEST || readJsonFile(path.join(__dirname, 'google-client.json')) || {};
+  const TOKEN_FILE = path.join(GOOGLE_DIR, 'token.bin');
+  // The sign-in kept between launches, encrypted by the operating system (Keychain,
+  // DPAPI, the Linux secret store). Where there's none it isn't kept: people sign in each launch.
+  const secure = () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text');
+  const tokenStore = {
+    load: () => { try { const b = fs.readFileSync(TOKEN_FILE); return GOOGLE_TEST ? b.toString('utf8') : secure() ? safeStorage.decryptString(b) : null; } catch (e) { return null; } },
+    save: t => {
+      try {
+        fs.mkdirSync(GOOGLE_DIR, { recursive: true });
+        if (GOOGLE_TEST) fs.writeFileSync(TOKEN_FILE, t, { mode: 0o600 });
+        else if (secure()) fs.writeFileSync(TOKEN_FILE, safeStorage.encryptString(t), { mode: 0o600 });
+      } catch (e) { console.error('Keeping the Google sign-in:', e.message); }
+    },
+    clear: () => { try { fs.unlinkSync(TOKEN_FILE); } catch (e) {} },
+  };
+  const base = GOOGLE_TEST?.base;
+  return (_google = createGoogle({
+    clientId: cfg.clientId, clientSecret: cfg.clientSecret, dir: GOOGLE_DIR, tokenStore,
+    endpoints: base ? { auth: `${base}/auth`, token: `${base}/token`, revoke: `${base}/revoke`, drive: `${base}/drive/v3`, upload: `${base}/upload/drive/v3` } : undefined,
+    // The system browser: Google doesn't allow signing in from a window inside an app
+    openBrowser: GOOGLE_TEST ? approveInTest : url => shell.openExternal(url),
+    onKept: (name, text) => { const m = name.match(/^([a-z0-9]{3,32})\.nexora$/i); if (m) keepCopy(m[1], text); },
+  }));
+}
+// Tests only: the stand-in approves at once; its answer goes back to the waiting sign-in
+async function approveInTest(url) {
+  const r = await fetch(url, { redirect: 'manual' });
+  const back = r.headers.get('location');
+  if (back) await fetch(back);
+}
+const usingGoogle = () => google().hasAccount();
+
+// This computer's version of a profile that changed on another device first:
+// kept in the local backups, never thrown away, and never written over the newer one.
+function keepCopy(id, json) {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const t = new Date(), hms = [t.getHours(), t.getMinutes(), t.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
+    fs.writeFileSync(path.join(BACKUP_DIR, `nexora-${id}-${localDay()}-kept-${hms}.nexora`), json);
+    const kept = fs.readdirSync(BACKUP_DIR).filter(f => new RegExp(`^nexora-${id}-\\d{4}-\\d{2}-\\d{2}-kept-\\d{6}\\.nexora$`).test(f)).sort();
+    while (kept.length > 10) fs.unlinkSync(path.join(BACKUP_DIR, kept.shift()));
+  } catch (e) { console.error('Keeping a copy (non-fatal):', e.message); }
+}
+
+// What this computer last read or wrote of each profile file in the local folder.
+// A file that differs when it's about to be saved again was changed elsewhere
+// (another computer, through Google Drive) and isn't written over.
+const _seen = new Map();
+
+ipcMain.handle('profiles-read', async () => {
+  if (usingGoogle()) {
+    try {
+      const list = await google().read('profiles.json');
+      // Nothing here and Drive out of reach (a new device, offline): unknown, not "no profiles"
+      if (list == null && (await google().check('profiles.json')).offline) return { error: 'offline' };
+      return list;
+    } catch (e) { console.error('Profile list from Drive:', e.message); return { error: e.code || 'failed' }; }
+  }
+  try { return readIfExists(PROFILES_FILE); } catch (e) { return null; }
 });
-ipcMain.handle('profile-read', (event, id) => {
+// On Drive the list is merged with what other devices changed; the merged list comes back
+ipcMain.handle('profiles-write', async (event, json) => {
+  try {
+    JSON.parse(json);
+    if (usingGoogle()) { const r = await google().writeProfiles(json); return r.ok ? { ok: true, merged: r.merged, pending: !!r.pending } : false; }
+    writeAtomic(PROFILES_FILE, json); return true;
+  } catch (e) { console.error('Profiles save error:', e); return false; }
+});
+ipcMain.handle('profile-read', async (event, id) => {
   if (!PROFILE_ID.test(String(id))) return null;
-  try { return readIfExists(profileFile(id)); } catch (e) { return null; }
+  if (usingGoogle()) {
+    try { return await google().read(`${id}.nexora`); }
+    catch (e) { console.error('Profile from Drive:', e.message); return { error: e.code || 'failed' }; }
+  }
+  try { const t = readIfExists(profileFile(id)); if (t != null) _seen.set(id, hashOf(t)); return t; } catch (e) { return null; }
 });
-ipcMain.handle('profile-write', (event, id, json) => {
+// true · { ok, pending } (on this computer, goes to Drive later) · { conflict, raw }
+// (changed on another device first: nothing written, that version comes back; the
+// renderer decides whether this one had anything of its own worth keeping: profile-keep)
+ipcMain.handle('profile-write', async (event, id, json) => {
   if (!PROFILE_ID.test(String(id))) return false;
   try {
     if (JSON.parse(json).format !== 'nexora-encrypted') return false;   // only ever encrypted data
+    if (usingGoogle()) {
+      rotateBackup(id, google().mirrorPath(`${id}.nexora`));
+      const r = await google().write(`${id}.nexora`, json);
+      if (r.conflict) return { conflict: true, raw: r.raw };
+      return r.ok ? (r.pending ? { ok: true, pending: true } : true) : false;
+    }
+    const cur = readIfExists(profileFile(id));
+    if (cur != null && _seen.has(id) && hashOf(cur) !== _seen.get(id)) {
+      _seen.set(id, hashOf(cur));
+      return { conflict: true, raw: cur };
+    }
     rotateBackup(id);
-    writeAtomic(profileFile(id), json);
+    writeAtomic(profileFile(id), json); _seen.set(id, hashOf(json));
     return true;
   } catch (e) { console.error('Profile save error:', e); return false; }
 });
+// This computer's version of a profile another device saved first, when it had real changes
+ipcMain.handle('profile-keep', (event, id, json) => {
+  if (!PROFILE_ID.test(String(id))) return false;
+  try { if (JSON.parse(json).format !== 'nexora-encrypted') return false; keepCopy(id, json); return true; } catch (e) { return false; }
+});
+// Has the profile changed elsewhere since this computer read or saved it? Changes nothing.
+ipcMain.handle('profile-check', async (event, id) => {
+  if (!PROFILE_ID.test(String(id))) return { changed: false };
+  if (usingGoogle()) return google().check(`${id}.nexora`);
+  try { const cur = readIfExists(profileFile(id)); return { changed: cur != null && _seen.has(id) && hashOf(cur) !== _seen.get(id) }; }
+  catch (e) { return { changed: false }; }
+});
 // A deleted profile's file goes to the local backups, not away
-ipcMain.handle('profile-remove', (event, id) => {
+ipcMain.handle('profile-remove', async (event, id) => {
   if (!PROFILE_ID.test(String(id))) return false;
   try {
-    const f = profileFile(id);
-    if (fs.existsSync(f)) {
+    const f = usingGoogle() ? google().mirrorPath(`${id}.nexora`) : profileFile(id);
+    if (f && fs.existsSync(f)) {
       fs.mkdirSync(BACKUP_DIR, { recursive: true });
       fs.copyFileSync(f, path.join(BACKUP_DIR, `nexora-${id}-removed-${localDay()}.nexora`));
-      fs.unlinkSync(f);
     }
+    if (usingGoogle()) return await google().remove(`${id}.nexora`);
+    if (f && fs.existsSync(f)) fs.unlinkSync(f);
+    _seen.delete(id);
     return true;
   } catch (e) { return false; }
+});
+
+ipcMain.handle('google-status', () => { try { return google().status(); } catch (e) { return { available: false }; } });
+ipcMain.handle('google-sign-in', async (event, lang) => {
+  const front = () => { if (process.platform === 'darwin') app.focus({ steal: true }); win?.show(); win?.focus(); };
+  try { const s = await google().signIn(['en', 'pt', 'zh'].includes(lang) ? lang : 'en'); front(); return { ok: true, ...s }; }
+  catch (e) { if (e.code !== 'cancelled') console.error('Google sign-in:', e.message); front(); return { error: e.code || 'failed' }; }
+});
+ipcMain.handle('google-cancel', () => { google().cancelSignIn(); return true; });
+ipcMain.handle('google-sign-out', async (event, force) => { try { return await google().signOut({ force: !!force }); } catch (e) { return { ok: false }; } });
+// Profiles in the local folder that can move into the Google account, as the encrypted files they are
+function localProfiles() {
+  const list = readJsonFile(PROFILES_FILE)?.profiles;
+  return Array.isArray(list) ? list.filter(p => PROFILE_ID.test(String(p.id)) && !p.movedTo && fs.existsSync(profileFile(p.id))) : [];
+}
+ipcMain.handle('local-profiles', () => localProfiles().map(({ id, name, email, color, avatar }) => ({ id, name, email, color, avatar })));
+// Each file goes up unchanged and Drive's checksum of what it stored must match;
+// only then is it listed there. The local copies stay, marked, so this computer
+// stops offering them (older versions of Nexora still see them).
+ipcMain.handle('google-move', async (event, ids) => {
+  ids = Array.isArray(ids) ? ids : [];
+  if (!usingGoogle()) return { moved: [], failed: ids };
+  const moved = [], failed = [];
+  for (const p of localProfiles().filter(p => ids.includes(p.id))) {
+    try {
+      const text = fs.readFileSync(profileFile(p.id), 'utf8');
+      if (JSON.parse(text).format !== 'nexora-encrypted') throw new Error('not a Nexora profile');
+      const there = await google().read(`${p.id}.nexora`);
+      if (there != null && typeof there !== 'string') throw new Error('Drive unreachable');
+      // Already in the account (moved from another computer and used since): Drive's
+      // copy stays, and this computer's goes to the local backups rather than over it
+      if (there != null && there !== text) { keepCopy(p.id, text); moved.push(p); continue; }
+      if (there == null) { const r = await google().write(`${p.id}.nexora`, text); if (!r.ok || r.pending) { failed.push(p.id); continue; } }
+      moved.push(p);
+    } catch (e) { console.error('Moving a profile to Google:', e.message); failed.push(p.id); }
+  }
+  if (!moved.length) return { moved: [], failed };
+  try {
+    const cur = await google().read('profiles.json');
+    const list = (typeof cur === 'string' && JSON.parse(cur)) || { format: 'nexora-profiles', version: 1, profiles: [] };
+    const have = new Set(list.profiles.map(p => p.id));
+    list.profiles.push(...moved.filter(p => !have.has(p.id)).map(({ movedTo, ...p }) => p));
+    const r = await google().writeProfiles(JSON.stringify(list));
+    if (!r.ok || r.pending) return { moved: [], failed: ids };
+    const local = readJsonFile(PROFILES_FILE), email = google().status().account?.email || 'google';
+    local.profiles = local.profiles.map(p => moved.some(m => m.id === p.id) ? { ...p, movedTo: email } : p);
+    writeAtomic(PROFILES_FILE, JSON.stringify(local));
+  } catch (e) { console.error('Listing moved profiles:', e.message); return { moved: [], failed: ids }; }
+  return { moved: moved.map(p => p.id), failed };
 });
 
 // ── Upgrade from Marduk 1.x ───────────────────────────────────────────────────
@@ -396,11 +562,12 @@ ipcMain.handle('legacy-retire', () => {
 // backups (unencrypted, from before 2.0) stay listed so they can be restored.
 const BACKUP_DIR = path.join(app.getPath('userData'), 'backups');
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const BACKUP_NAME = /^(nexora-[a-z0-9]{3,32}-(\d{4}-\d{2}-\d{2})\.nexora|marduk-data-(?:before-nexora-)?(\d{4}-\d{2}-\d{2})\.json)$/i;
+// Daily copies, copies kept when another device saved first (-kept-HHMMSS), and Marduk's
+const BACKUP_NAME = /^(nexora-[a-z0-9]{3,32}-(\d{4}-\d{2}-\d{2})(-kept-\d{6})?\.nexora|marduk-data-(?:before-nexora-)?(\d{4}-\d{2}-\d{2})\.json)$/i;
 
-function rotateBackup(id) {
+function rotateBackup(id, src = profileFile(id)) {
   try {
-    const src = profileFile(id);
+    if (!src) return;
     if (!fs.existsSync(src)) return;
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
     const dest = path.join(BACKUP_DIR, `nexora-${id}-${localDay()}.nexora`);
@@ -418,8 +585,8 @@ ipcMain.handle('list-backups', (event, id) => {
     return fs.readdirSync(BACKUP_DIR)
       .map(f => ({ f, m: f.match(BACKUP_NAME) }))
       .filter(({ f, m }) => m && (f.startsWith('marduk-') || (PROFILE_ID.test(String(id)) && f.startsWith(`nexora-${id}-`))))
-      .map(({ f, m }) => ({ name: f, date: m[2] || m[3], legacy: f.startsWith('marduk-'), sizeKb: Math.round(fs.statSync(path.join(BACKUP_DIR, f)).size / 1024) }))
-      .sort((a, b) => b.date.localeCompare(a.date) || a.legacy - b.legacy);
+      .map(({ f, m }) => ({ name: f, date: m[2] || m[4], kept: !!m[3], legacy: f.startsWith('marduk-'), sizeKb: Math.round(fs.statSync(path.join(BACKUP_DIR, f)).size / 1024) }))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.name.localeCompare(a.name) || a.legacy - b.legacy);
   } catch (e) { return []; }
 });
 
