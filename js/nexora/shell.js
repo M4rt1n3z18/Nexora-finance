@@ -1366,6 +1366,39 @@
                    : 'Updated with changes from your other device.', 8000);
     return true;
   }
+  // The Google sign-in is kept with the profile, encrypted with its data key, beside this
+  // computer's copy of the files: not in the operating system's keychain, where a Mac asks
+  // for its password after every update of an app not signed by Apple. So it opens when
+  // the profile does. A sign-in made in this session is saved; a saved one is handed back
+  // to main.js; one Google has revoked is dropped and Nexora asks to sign in again.
+  let _gAsked = false;
+  async function googleAfterUnlock(id) {
+    if (!inGoogle() || !_dek || !id || id !== currentId || !api?.googleTokenRead) return;
+    let kept = null;
+    try {
+      const b = await api.googleTokenRead(id);
+      if (b) { const f = JSON.parse(b); kept = td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(f.iv) }, _dek, unb64(f.data))); }
+    } catch (e) {}
+    const live = await api.googleTokenGet();
+    if (live && live !== kept) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      await api.googleTokenWrite(id, JSON.stringify({ v: 1, iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, _dek, te.encode(live))) }));
+    } else if (!live && kept) {
+      const r = await api.googleTokenUse(kept);
+      if (r?.reauth) await api.googleTokenRemove(id);
+    }
+    await loadGoogle();
+    if (_google.signedIn) { checkRemote(); return; }
+    // No sign-in here for this profile (another profile's, or Google revoked it): the copy
+    // on this computer still works; syncing needs Google once more
+    if (_gAsked) return;
+    _gAsked = true;
+    if (!await nexoraConfirm('To keep your data in sync with your Google Drive, sign in with Google again on this computer. Until then, your changes are kept here.', 'Sign in with Google')) return;
+    const r = await api.googleSignIn(typeof UI_LANG === 'string' ? UI_LANG : LANG);
+    if (r?.ok) { _gAsked = false; return googleAfterUnlock(id); }
+    if (r?.error && r.error !== 'cancelled') nexoraAlert(T('g_err_' + (['denied', 'no_drive_scope', 'timeout', 'offline'].includes(r.error) ? r.error : 'failed')));
+  }
+
   // Every so often, and when Nexora comes back to the front: has another device saved?
   // Never while someone is typing; the newer version waits until they stop.
   let _checking = false;
@@ -1840,6 +1873,7 @@
   }
   // Into the dashboard: a fresh start loads the profile's decrypted data; after a lock it just resumes
   function enterApp(resume) {
+    setTimeout(() => googleAfterUnlock(currentId), resume ? 300 : 1200);   // once the profile is open
     const lang = loadProfile()?.lang || LANG;
     setLanguage(lang, { save: false, quiet: true });   // also sweeps the page's static text, which is parsed before the observer exists
     document.getElementById('nx-auth').classList.remove('open');

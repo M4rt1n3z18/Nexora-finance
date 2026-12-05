@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -359,21 +359,10 @@ function google() {
   // Either { clientId, clientSecret } or the file as Google's console downloads it ({ installed: { client_id, client_secret } })
   const file = GOOGLE_TEST || readJsonFile(path.join(__dirname, 'google-client.json')) || {};
   const cfg = file.installed ? { clientId: file.installed.client_id, clientSecret: file.installed.client_secret } : file;
-  const TOKEN_FILE = path.join(GOOGLE_DIR, 'token.bin');
-  // The sign-in kept between launches, encrypted by the operating system (Keychain,
-  // DPAPI, the Linux secret store). Where there's none it isn't kept: people sign in each launch.
-  const secure = () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text');
-  const tokenStore = {
-    load: () => { try { const b = fs.readFileSync(TOKEN_FILE); return GOOGLE_TEST ? b.toString('utf8') : secure() ? safeStorage.decryptString(b) : null; } catch (e) { return null; } },
-    save: t => {
-      try {
-        fs.mkdirSync(GOOGLE_DIR, { recursive: true });
-        if (GOOGLE_TEST) fs.writeFileSync(TOKEN_FILE, t, { mode: 0o600 });
-        else if (secure()) fs.writeFileSync(TOKEN_FILE, safeStorage.encryptString(t), { mode: 0o600 });
-      } catch (e) { console.error('Keeping the Google sign-in:', e.message); }
-    },
-    clear: () => { try { fs.unlinkSync(TOKEN_FILE); } catch (e) {} },
-  };
+  // The sign-in isn't written anywhere from here: the renderer keeps it encrypted with
+  // each profile's data key (google-token-*). Not the operating system's keychain: on a
+  // Mac, an app not signed by Apple gets a password prompt there after every update.
+  const tokenStore = { load: () => null, save: () => {}, clear: () => {} };
   const base = GOOGLE_TEST?.base;
   return (_google = createGoogle({
     clientId: cfg.clientId, clientSecret: cfg.clientSecret, dir: GOOGLE_DIR, tokenStore,
@@ -479,7 +468,7 @@ ipcMain.handle('profile-remove', async (event, id) => {
       fs.mkdirSync(BACKUP_DIR, { recursive: true });
       fs.copyFileSync(f, path.join(BACKUP_DIR, `nexora-${id}-removed-${localDay()}.nexora`));
     }
-    if (usingGoogle()) return await google().remove(`${id}.nexora`);
+    if (usingGoogle()) { const t = tokenFile(id); try { if (t && fs.existsSync(t)) fs.unlinkSync(t); } catch (e) {} return await google().remove(`${id}.nexora`); }
     if (f && fs.existsSync(f)) fs.unlinkSync(f);
     _seen.delete(id);
     return true;
@@ -493,6 +482,27 @@ ipcMain.handle('google-sign-in', async (event, lang) => {
   catch (e) { if (e.code !== 'cancelled') console.error('Google sign-in:', e.message); front(); return { error: e.code || 'failed' }; }
 });
 ipcMain.handle('google-cancel', () => { google().cancelSignIn(); return true; });
+// The Google sign-in kept with a profile on this computer: encrypted by the renderer with
+// that profile's data key (so it opens when the profile does), beside this computer's
+// copy of the account's files, never in Drive, gone with "Sign out of Google".
+const tokenFile = id => {
+  const p = PROFILE_ID.test(String(id)) && google().mirrorPath('profiles.json');
+  return p ? path.join(path.dirname(p), `token-${id}.json`) : null;
+};
+ipcMain.handle('google-token-get', () => google().exportToken());
+ipcMain.handle('google-token-use', async (event, t) => typeof t === 'string' && t.length < 4096 ? google().useToken(t) : { ok: false });
+ipcMain.handle('google-token-read', (event, id) => { const f = tokenFile(id); try { return f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; } catch (e) { return null; } });
+ipcMain.handle('google-token-write', (event, id, blob) => {
+  const f = tokenFile(id);
+  try {
+    const b = JSON.parse(blob);
+    if (!f || b.v !== 1 || typeof b.iv !== 'string' || typeof b.data !== 'string') return false;   // only ever encrypted
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, blob, { mode: 0o600 });
+    return true;
+  } catch (e) { return false; }
+});
+ipcMain.handle('google-token-remove', (event, id) => { const f = tokenFile(id); try { if (f && fs.existsSync(f)) fs.unlinkSync(f); } catch (e) {} return true; });
 ipcMain.handle('google-sign-out', async (event, force) => { try { return await google().signOut({ force: !!force }); } catch (e) { return { ok: false }; } });
 // Profiles in the local folder that can move into the Google account, as the encrypted files they are
 function localProfiles() {

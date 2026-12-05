@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   googleSignIn:  (lang)     => ipcRenderer.invoke('google-sign-in', lang),
   googleCancel:  ()         => ipcRenderer.invoke('google-cancel'),
   googleSignOut: (force)    => ipcRenderer.invoke('google-sign-out', force),
+  // The sign-in, kept encrypted with each profile's key (the renderer encrypts it)
+  googleTokenGet:    ()         => ipcRenderer.invoke('google-token-get'),
+  googleTokenUse:    (t)        => ipcRenderer.invoke('google-token-use', t),
+  googleTokenRead:   (id)       => ipcRenderer.invoke('google-token-read', id),
+  googleTokenWrite:  (id, blob) => ipcRenderer.invoke('google-token-write', id, blob),
+  googleTokenRemove: (id)       => ipcRenderer.invoke('google-token-remove', id),
   localProfiles: ()         => ipcRenderer.invoke('local-profiles'),
   googleMove:    (ids)      => ipcRenderer.invoke('google-move', ids),
 

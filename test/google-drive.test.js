@@ -155,6 +155,27 @@ async function test(name, fn) {
     assert.strictEqual(S.read('u01.nexora'), '{"v":6}');
   });
 
+  await test('the sign-in is handed out to be kept, back after a restart, refused once revoked', async () => {
+    const H = device('handback');
+    await H.g.signIn();
+    const t = H.g.exportToken();
+    assert.ok(t && t.startsWith('rt-'));
+    const again = () => createGoogle({ clientId: S.clientId, clientSecret: S.clientSecret, dir: H.dir, openBrowser: approve,
+      endpoints: { auth: `${S.base}/auth`, token: `${S.base}/token`, revoke: `${S.base}/revoke`, drive: `${S.base}/drive/v3`, upload: `${S.base}/upload/drive/v3` },
+      tokenStore: { load: () => null, save: () => {}, clear: () => {} } });
+    const R = again();                                    // a restart: the account is known, the sign-in isn't
+    assert.strictEqual(R.status().signedIn, false);
+    assert.ok(R.status().account);
+    assert.deepStrictEqual(await R.useToken(t), { ok: true });
+    assert.strictEqual(R.status().signedIn, true);
+    await R.write('u07.nexora', '{"after":"restart"}');
+    assert.strictEqual(S.read('u07.nexora'), '{"after":"restart"}');
+    S.revokeAll();
+    const R2 = again();
+    assert.deepStrictEqual(await R2.useToken(t), { ok: false, reauth: true });
+    assert.strictEqual(R2.status().signedIn, false);
+  });
+
   await test('sign-out: refused while saves wait, then revokes and clears this computer', async () => {
     await A.g.signIn();                                   // the revoke above signed every device out
     await A.g.read('u01.nexora');

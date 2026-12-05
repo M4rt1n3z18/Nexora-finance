@@ -243,6 +243,17 @@ function createGoogle({ clientId, clientSecret, endpoints, dir, tokenStore, open
     account = null; refresh = null; access = null; idx = null;
     return { ok: true };
   }
+  // The sign-in itself, for the app to keep encrypted with the profile (main.js keeps
+  // none of it on disk), and handed back after the next unlock. Checked with Google
+  // when it can be: a revoked one is dropped and the app asks to sign in again.
+  const exportToken = () => refresh;
+  async function useToken(t) {
+    if (!account || !t) return { ok: false };
+    if (refresh === t && access) return { ok: true };
+    refresh = t; access = null;
+    try { await accessToken(); return { ok: true }; }
+    catch (e) { return e.code === 'reauth' ? { ok: false, reauth: true } : { ok: true, offline: e.code === 'offline' }; }
+  }
   function status() {
     return { available: !!clientId, signedIn: !!(account && refresh),
              account: account ? { email: account.email, name: account.name, givenName: account.givenName } : null,
@@ -343,7 +354,7 @@ function createGoogle({ clientId, clientSecret, endpoints, dir, tokenStore, open
   // interleave their "what did this computer last see" bookkeeping.
   let chain = Promise.resolve();
   const serial = fn => (...args) => { const p = chain.then(() => fn(...args)); chain = p.catch(() => {}); return p; };
-  return { status, signIn, cancelSignIn, signOut: serial(signOut), read: serial(read), write: serial(write),
+  return { status, signIn, cancelSignIn, exportToken, useToken: serial(useToken), signOut: serial(signOut), read: serial(read), write: serial(write),
            writeProfiles: serial(writeProfiles), check: serial(check), remove: serial(remove),
            hasAccount: () => !!account, mirrorPath: name => account ? mirrorPath(name) : null };
 }
